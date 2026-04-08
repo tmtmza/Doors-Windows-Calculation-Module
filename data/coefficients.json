@@ -1,0 +1,11 @@
+{
+  "pourcentage_perte": {
+    "porte": 5,
+    "fenetre": 7
+  },
+  "temps_fabrication": {
+    "temps_base_heures": 2,
+    "coefficient_par_m2": 1.5,
+    "coefficient_par_accessoire": 0.5
+  }
+}

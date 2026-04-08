@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Matériaux - Portes & Fenêtres</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #f0f2f5;
+      padding: 20px;
+    }
+    h1 { color: #2c7da0; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: white;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+    }
+    th, td {
+      padding: 12px;
+      text-align: left;
+      border-bottom: 1px solid #ddd;
+    }
+    th {
+      background: #2c7da0;
+      color: white;
+    }
+    tr:hover { background: #f1f5f9; }
+    .badge {
+      background: #3b82f6;
+      color: white;
+      padding: 4px 8px;
+      border-radius: 20px;
+      font-size: 0.8rem;
+    }
+  </style>
+</head>
+<body>
+<h1>📦 Catalogue des matériaux</h1>
+<table id="materiauxTable">
+  <thead>
+    <tr><th>ID</th><th>Nom</th><th>Catégorie</th><th>Unité</th></tr>
+  </thead>
+  <tbody></tbody>
+</table>
+
+<script>
+  fetch('/api/v1/materiaux?page=1&limit=20')
+    .then(res => res.json())
+    .then(data => {
+      if (data.success) {
+        const tbody = document.querySelector('#materiauxTable tbody');
+        tbody.innerHTML = data.data.donnees.map(m => `
+          <tr>
+            <td>${m.id}</td>
+            <td><span class="badge">${m.nom}</span></td>
+            <td>${m.categorie}</td>
+            <td>${m.unite}</td>
+          </tr>
+        `).join('');
+      }
+    });
+</script>
+</body>
+</html>

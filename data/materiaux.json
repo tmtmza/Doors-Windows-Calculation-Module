@@ -1,0 +1,10 @@
+{
+  "materiaux": [
+    { "id": 1, "nom": "Bois", "categorie": "cadre", "unite": "m²" },
+    { "id": 2, "nom": "Aluminium", "categorie": "cadre", "unite": "m²" },
+    { "id": 3, "nom": "PVC", "categorie": "cadre", "unite": "m²" },
+    { "id": 4, "nom": "Acier", "categorie": "cadre", "unite": "m²" },
+    { "id": 5, "nom": "Verre simple", "categorie": "vitrage", "unite": "m²" },
+    { "id": 6, "nom": "Double vitrage", "categorie": "vitrage", "unite": "m²" }
+  ]
+}

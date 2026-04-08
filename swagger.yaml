@@ -1,0 +1,153 @@
+openapi: 3.0.0
+info:
+  title: Portes & Fenêtres API - Version Pro
+  version: 3.0.0
+  description: API complète avec authentification JWT, projets, calculs idempotents.
+servers:
+  - url: http://localhost:3000/api/v1
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    Error:
+      type: object
+      properties:
+        success: { type: boolean, example: false }
+        error: { type: object, properties: { message: { type: string } } }
+paths:
+  /auth/register:
+    post:
+      summary: Inscription utilisateur
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                nom: { type: string }
+                email: { type: string }
+                motDePasse: { type: string }
+      responses: { '201': { description: Utilisateur créé } }
+  /auth/login:
+    post:
+      summary: Connexion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email: { type: string }
+                motDePasse: { type: string }
+      responses: { '200': { description: Token JWT } }
+  /projets:
+    get:
+      security: [{ bearerAuth: [] }]
+      summary: Liste des projets de l'utilisateur
+      responses: { '200': { description: Succès } }
+    post:
+      security: [{ bearerAuth: [] }]
+      summary: Créer un projet
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                nom: { type: string }
+                description: { type: string }
+      responses: { '201': { description: Projet créé } }
+  /projets/{id}:
+    put:
+      security: [{ bearerAuth: [] }]
+      summary: Modifier un projet
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                nom: { type: string }
+                description: { type: string }
+      responses: { '200': { description: Projet modifié } }
+    delete:
+      security: [{ bearerAuth: [] }]
+      summary: Supprimer un projet
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses: { '200': { description: Projet supprimé } }
+  /projets/{projectId}/inputs:
+    post:
+      security: [{ bearerAuth: [] }]
+      summary: Ajouter des dimensions (input) à un projet
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses: { '201': { description: Input enregistré } }
+  /calculer:
+    post:
+      security: [{ bearerAuth: [] }]
+      summary: Calculer porte/fenêtre (idempotent)
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, hauteur, largeur, quantite, taux_perte, forme]
+              properties:
+                type: { type: string, enum: [porte, fenetre] }
+                hauteur: { type: number }
+                largeur: { type: number }
+                quantite: { type: integer }
+                taux_perte: { type: number }
+                forme: { type: string, enum: [rectangle, carre, cercle, triangle] }
+                accessoires: { type: integer }
+                vitrage: { type: string }
+      responses: { '201': { description: Résultat du calcul } }
+  /materiaux:
+    get:
+      summary: Catalogue paginé
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer }
+        - name: limit
+          in: query
+          schema: { type: integer }
+      responses: { '200': { description: Succès } }
+  /coefficients:
+    get:
+      summary: Coefficients techniques
+      responses: { '200': { description: Succès } }
+  /sante:
+    get:
+      summary: Vérification du service
+      responses: { '200': { description: OK } }
