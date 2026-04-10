@@ -1,8 +1,8 @@
 openapi: 3.0.0
 info:
   title: Portes & Fenêtres API - Version Pro
-  version: 3.0.0
-  description: API complète avec authentification JWT, projets, calculs idempotents, optimisation de découpe.
+  version: 4.0.0
+  description: API complète avec authentification JWT (Access + Refresh), projets, calculs avancés (unités, accessoires, isolation, optimisation découpe).
 servers:
   - url: http://localhost:3000/api/v1
 components:
@@ -42,10 +42,10 @@ paths:
             application/json:
               example:
                 success: true
-                data: { id: "uuid", nom: "Ahmed", email: "ahmed@test.com" }
+                data: { id: "uuid", nom: "Ahmed", email: "ahmed@test.com", role: "CLIENT" }
   /auth/login:
     post:
-      summary: Connexion
+      summary: Connexion - retourne accessToken et refreshToken
       requestBody:
         required: true
         content:
@@ -56,16 +56,69 @@ paths:
                 email: { type: string }
                 motDePasse: { type: string }
             example:
-              email: "ahmed@test.com"
+              email: "test@test.com"
               motDePasse: "123456"
       responses:
         '200':
-          description: Token JWT
+          description: Connexion réussie
           content:
             application/json:
               example:
                 success: true
-                data: { token: "eyJhbGciOiJIUzI1NiIs...", user: { id: "uuid", nom: "Ahmed", email: "ahmed@test.com" } }
+                data:
+                  accessToken: "eyJhbGciOiJIUzI1NiIs..."
+                  refreshToken: "eyJhbGciOiJIUzI1NiIs..."
+                  user: { id: "uuid", nom: "test", email: "test@test.com", role: "CLIENT" }
+  /auth/refresh:
+    post:
+      summary: Rafraîchir le token d'accès (utiliser refreshToken)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties:
+                refreshToken:
+                  type: string
+            example:
+              refreshToken: "eyJhbGciOiJIUzI1NiIs..."
+      responses:
+        '200':
+          description: Nouveau accessToken
+          content:
+            application/json:
+              example:
+                success: true
+                data: { accessToken: "eyJhbGciOiJIUzI1NiIs..." }
+        '400':
+          description: Refresh token manquant
+        '401':
+          description: Refresh token invalide ou expiré
+  /auth/logout:
+    post:
+      summary: Déconnexion - invalider le refresh token
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                refreshToken:
+                  type: string
+            example:
+              refreshToken: "eyJhbGciOiJIUzI1NiIs..."
+      responses:
+        '200':
+          description: Déconnecté
+          content:
+            application/json:
+              example:
+                success: true
+                message: "Déconnecté"
   /projets:
     get:
       security: [{ bearerAuth: [] }]
@@ -77,7 +130,7 @@ paths:
             application/json:
               example:
                 success: true
-                data: [{ id: "proj1", nom: "Villa Sidi Fredj", description: "Chantier principal", createdAt: "2026-04-09T00:00:00.000Z" }]
+                data: [{ id: "proj1", name: "Villa Sidi Fredj", description: "Chantier principal", created_at: "2026-04-09T00:00:00.000Z" }]
     post:
       security: [{ bearerAuth: [] }]
       summary: Créer un projet
@@ -100,7 +153,7 @@ paths:
             application/json:
               example:
                 success: true
-                data: { id: "proj1", userId: "user1", nom: "Villa Sidi Fredj", description: "Chantier principal", createdAt: "2026-04-09T00:00:00.000Z" }
+                data: { id: "proj1", name: "Villa Sidi Fredj", description: "Chantier principal", created_at: "2026-04-09T00:00:00.000Z" }
   /projets/{id}:
     put:
       security: [{ bearerAuth: [] }]
@@ -129,7 +182,7 @@ paths:
             application/json:
               example:
                 success: true
-                data: { id: "proj1", userId: "user1", nom: "Villa Sidi Fredj - Rénovation", description: "Chantier principal modifié", createdAt: "2026-04-09T00:00:00.000Z" }
+                data: { id: "proj1", name: "Villa Sidi Fredj - Rénovation", description: "Chantier principal modifié", created_at: "2026-04-09T00:00:00.000Z" }
     # La méthode DELETE a été supprimée sur demande
   /projets/{projectId}/inputs:
     post:
@@ -159,11 +212,11 @@ paths:
             application/json:
               example:
                 success: true
-                data: { id: "input1", projectId: "proj1", userId: "user1", valeurs: { type: "porte", forme: "rectangle", hauteur: 2.1, largeur: 0.9, quantite: 2 }, createdAt: "2026-04-09T00:00:00.000Z" }
+                data: { id: "input1", projectId: "proj1", valeurs: { type: "porte", forme: "rectangle", hauteur: 2.1, largeur: 0.9, quantite: 2 }, created_at: "2026-04-09T00:00:00.000Z" }
   /calculer:
     post:
       security: [{ bearerAuth: [] }]
-      summary: Calculer porte/fenêtre (idempotent) - version avancée
+      summary: Calculer porte/fenêtre (idempotent) - version avancée avec unités, accessoires, isolation, options spéciales
       parameters:
         - name: Idempotency-Key
           in: header
@@ -180,106 +233,121 @@ paths:
                 type:
                   type: string
                   enum: [porte, fenetre]
-                  description: Type d'ouverture
                 forme:
                   type: string
                   enum: [rectangle, carre, cercle, triangle]
-                  description: Forme géométrique
                 hauteur:
                   type: number
-                  description: Hauteur (selon l'unité)
                 largeur:
                   type: number
-                  description: Largeur (selon l'unité)
+                unite_dimension:
+                  type: string
+                  enum: [m, cm, mm]
+                  default: m
+                unite_surface:
+                  type: string
+                  enum: [m², cm²]
+                  default: m²
                 quantite:
                   type: integer
-                  description: Nombre d'ouvertures
                   default: 1
                 material:
                   type: string
                   enum: [bois, aluminium, pvc, fer]
-                  description: Matériau du cadre
                 typePorte:
                   type: string
                   enum: [simple, double, coulissante, blindee]
-                  description: Type de porte (si type=porte)
+                  description: Seulement si type=porte
+                typeFenetre:
+                  type: string
+                  enum: [fixe, oscillo_battant, coulissante]
+                  description: Seulement si type=fenetre
                 typeVitrage:
                   type: string
-                  enum: [simple, double, securise]
-                  description: Type de vitrage (si type=fenetre)
+                  enum: [simple, double, securise, triple, feuillette]
+                  description: Seulement si type=fenetre
                 accessoires:
                   type: array
                   items:
                     type: object
                     properties:
-                      type: { type: string, enum: [charnieres, poignee, serrure, systeme_coulissant, cadre_supplementaire] }
-                      quantite: { type: integer }
-                      longueur: { type: number, description: "nécessaire uniquement pour cadre_supplementaire" }
+                      type:
+                        type: string
+                        enum: [charnieres, poignee_simple, poignee_luxe, poignee_moderne, serrure_simple, serrure_securite, verrou_secondaire, cylindre_haut_securite, systeme_coulissant, rail_simple, rail_double, ralentisseur, ralentisseur_cache, cadre_supplementaire]
+                      quantite:
+                        type: integer
+                      longueur:
+                        type: number
+                        description: nécessaire uniquement pour cadre_supplementaire (mètres)
+                options_speciales:
+                  type: array
+                  items:
+                    type: string
+                    enum: [traitement_anti_rouille, finition_decorative, isolation_acoustique, installation_incluse]
+                isolation:
+                  type: array
+                  items:
+                    type: string
+                    enum: [joint, silicone, mousse]
                 epaisseurPanneau:
                   type: number
-                  description: Épaisseur du panneau (mm)
-                taux_perte:
-                  type: number
-                  description: Taux de perte en % (0-100)
-                unite:
-                  type: string
-                  enum: [m, cm, mm]
-                  description: Unité des dimensions
-                  default: m
+                  description: mm
                 nb_ouvriers:
                   type: integer
-                  description: Nombre d'ouvriers pour diviser le temps de fabrication
                   default: 1
                 optimiser_decoupe:
                   type: boolean
-                  description: Activer l'optimisation de découpe (nécessite longueur_barre)
                   default: false
                 longueur_barre:
                   type: number
-                  description: Longueur de barre pour l'optimisation (mètres)
+                  description: Nécessaire si optimiser_decoupe = true (mètres)
             examples:
-              Porte simple en bois:
-                summary: Porte simple 2.1x0.9, 2 ouvriers
-                value:
-                  type: "porte"
-                  forme: "rectangle"
-                  hauteur: 2.1
-                  largeur: 0.9
-                  quantite: 2
-                  material: "bois"
-                  typePorte: "simple"
-                  nb_ouvriers: 2
-                  taux_perte: 5
-              Porte double avec accessoires et optimisation:
-                summary: Porte double, accessoires, optimisation découpe
+              Porte simple en bois (cm, cm²):
                 value:
                   type: "porte"
                   forme: "rectangle"
                   hauteur: 210
                   largeur: 90
-                  unite: "cm"
+                  unite_dimension: "cm"
+                  unite_surface: "cm²"
+                  quantite: 2
+                  material: "bois"
+                  typePorte: "simple"
+                  nb_ouvriers: 2
+              Porte double avec accessoires et optimisation:
+                value:
+                  type: "porte"
+                  forme: "rectangle"
+                  hauteur: 210
+                  largeur: 90
+                  unite_dimension: "cm"
+                  unite_surface: "cm²"
                   quantite: 2
                   material: "bois"
                   typePorte: "double"
                   accessoires:
                     - { type: "charnieres", quantite: 3 }
-                    - { type: "poignee", quantite: 2 }
-                    - { type: "serrure", quantite: 1 }
-                    - { type: "cadre_supplementaire", longueur: 5.0 }
+                    - { type: "poignee_luxe", quantite: 2 }
+                    - { type: "serrure_securite", quantite: 1 }
+                    - { type: "rail_double", quantite: 1 }
+                    - { type: "cadre_supplementaire", longueur: 5 }
+                  options_speciales: ["traitement_anti_rouille", "isolation_acoustique"]
+                  isolation: ["joint", "mousse"]
                   epaisseurPanneau: 40
-                  taux_perte: 5
                   nb_ouvriers: 2
                   optimiser_decoupe: true
                   longueur_barre: 6.0
-              Fenêtre double vitrage:
-                summary: Fenêtre ronde, double vitrage
+              Fenêtre double vitrage (m, m²):
                 value:
                   type: "fenetre"
-                  forme: "cercle"
-                  hauteur: 1.0
+                  forme: "rectangle"
+                  hauteur: 1.2
                   largeur: 1.0
+                  unite_dimension: "m"
+                  unite_surface: "m²"
                   quantite: 3
                   material: "aluminium"
+                  typeFenetre: "oscillo_battant"
                   typeVitrage: "double"
                   taux_perte: 7
       responses:
@@ -294,26 +362,30 @@ paths:
                 data:
                   type_ouverture: "Porte"
                   forme: "rectangle"
-                  hauteur_m: 2.1
-                  largeur_m: 0.9
+                  hauteur: 210
+                  largeur: 90
+                  unite_dimension: "cm"
                   quantite: 2
                   material: "bois"
-                  surface_unitaire_m2: 1.89
+                  surface_unitaire: 18900
+                  unite_surface: "cm²"
                   perimetre_m: 6.0
                   taux_perte_applique: 5
-                  surface_totale_m2: 3.97
-                  temps_fabrication_heures: 6.34
+                  surface_totale: 39690
+                  temps_fabrication_heures: 12.34
                   nb_ouvriers: 2
                   type_porte: "double"
-                  accessoires: [{ type: "charnieres", quantite: 3 }, { type: "poignee", quantite: 2 }]
+                  accessoires: [{ type: "charnieres", quantite: 3 }, { type: "poignee_luxe", quantite: 2 }]
                   epaisseur_panneau_mm: 40
+                  options_speciales: ["traitement_anti_rouille"]
+                  isolation: ["joint"]
         '400':
           description: Erreur de validation
           content:
             application/json:
               example:
                 success: false
-                error: { message: "Hauteur doit être entre 0.1 et 5.0 mètres (reçu: 6.0)" }
+                error: { message: "Hauteur invalide" }
   /optimiser-decoupe:
     post:
       summary: Optimisation de découpe (réduction des pertes)
@@ -328,17 +400,15 @@ paths:
               properties:
                 longueur_barre:
                   type: number
-                  description: Longueur standard de la barre (mètres)
                 epaisseur:
                   type: number
-                  description: Épaisseur de la lame (mm)
                 pieces:
                   type: array
                   items:
                     type: object
                     properties:
-                      longueur: { type: number, description: "Longueur de la pièce (m)" }
-                      quantite: { type: integer, description: "Nombre de pièces identiques" }
+                      longueur: { type: number }
+                      quantite: { type: integer }
             example:
               longueur_barre: 6.0
               epaisseur: 4
@@ -412,4 +482,4 @@ paths:
             application/json:
               example:
                 success: true
-                data: { status: "OK", version: "3.0.0" }
+                data: { status: "OK", version: "4.0.0" }
