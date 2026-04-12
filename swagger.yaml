@@ -1,8 +1,8 @@
 openapi: 3.0.0
 info:
   title: Portes & Fenêtres API - Version Pro
-  version: 4.0.0
-  description: API complète avec authentification JWT (Access + Refresh), projets, calculs avancés (unités, accessoires, isolation, optimisation découpe).
+  version: 4.1.0
+  description: API complète avec authentification JWT (Access + Refresh), projets, calculs avancés (unités, accessoires, isolation, optimisation découpe) et formulaire dynamique. Support multi-étages.
 servers:
   - url: http://localhost:3000/api/v1
 components:
@@ -183,7 +183,6 @@ paths:
               example:
                 success: true
                 data: { id: "proj1", name: "Villa Sidi Fredj - Rénovation", description: "Chantier principal modifié", created_at: "2026-04-09T00:00:00.000Z" }
-    # La méthode DELETE a été supprimée sur demande
   /projets/{projectId}/inputs:
     post:
       security: [{ bearerAuth: [] }]
@@ -213,10 +212,57 @@ paths:
               example:
                 success: true
                 data: { id: "input1", projectId: "proj1", valeurs: { type: "porte", forme: "rectangle", hauteur: 2.1, largeur: 0.9, quantite: 2 }, created_at: "2026-04-09T00:00:00.000Z" }
+  /categories/{slug}/form:
+    get:
+      security: [{ bearerAuth: [] }]
+      summary: Obtenir la structure du formulaire (champs dynamiques) pour une catégorie
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Slug de la catégorie (ex: porte, fenetre)
+      responses:
+        '200':
+          description: Structure du formulaire récupérée
+          content:
+            application/json:
+              example:
+                success: true
+                data:
+                  formula:
+                    formula_id: "uuid"
+                    output_label_en: "Surface area"
+                    output_label_ar: "المساحة"
+                    expression: "hauteur * largeur"
+                    output_unit_id: "uuid"
+                    output_unit_symbol: "m²"
+                  fields:
+                    - field_id: "uuid1"
+                      label_en: "Height"
+                      label_ar: "الارتفاع"
+                      type: "Number"
+                      unit: "m"
+                      required: true
+                      default_value: "2.0"
+                      sort_order: 1
+                    - field_id: "uuid2"
+                      label_en: "Width"
+                      label_ar: "العرض"
+                      type: "Number"
+                      unit: "m"
+                      required: true
+                      default_value: "0.9"
+                      sort_order: 2
+        '401':
+          description: Non autorisé
+        '404':
+          description: Catégorie non trouvée
   /calculer:
     post:
       security: [{ bearerAuth: [] }]
-      summary: Calculer porte/fenêtre (idempotent) - version avancée avec unités, accessoires, isolation, options spéciales
+      summary: Calculer porte/fenêtre (idempotent) - version avancée avec unités, accessoires, isolation, options spéciales et support multi-étages
       parameters:
         - name: Idempotency-Key
           in: header
@@ -251,6 +297,13 @@ paths:
                 quantite:
                   type: integer
                   default: 1
+                  description: Quantité par étage
+                nombre_etages:
+                  type: integer
+                  default: 1
+                  minimum: 1
+                  maximum: 100
+                  description: Nombre d'étages (multiplie la quantité et la surface)
                 material:
                   type: string
                   enum: [bois, aluminium, pvc, fer]
@@ -302,15 +355,16 @@ paths:
                   type: number
                   description: Nécessaire si optimiser_decoupe = true (mètres)
             examples:
-              Porte simple en bois (cm, cm²):
+              Porte simple en bois sur 5 étages:
                 value:
                   type: "porte"
                   forme: "rectangle"
-                  hauteur: 210
-                  largeur: 90
-                  unite_dimension: "cm"
-                  unite_surface: "cm²"
+                  hauteur: 2.1
+                  largeur: 0.9
+                  unite_dimension: "m"
+                  unite_surface: "m²"
                   quantite: 2
+                  nombre_etages: 5
                   material: "bois"
                   typePorte: "simple"
                   nb_ouvriers: 2
@@ -323,6 +377,7 @@ paths:
                   unite_dimension: "cm"
                   unite_surface: "cm²"
                   quantite: 2
+                  nombre_etages: 1
                   material: "bois"
                   typePorte: "double"
                   accessoires:
@@ -346,10 +401,10 @@ paths:
                   unite_dimension: "m"
                   unite_surface: "m²"
                   quantite: 3
+                  nombre_etages: 1
                   material: "aluminium"
                   typeFenetre: "oscillo_battant"
                   typeVitrage: "double"
-                  taux_perte: 7
       responses:
         '201':
           description: Calcul réussi
@@ -362,23 +417,21 @@ paths:
                 data:
                   type_ouverture: "Porte"
                   forme: "rectangle"
-                  hauteur: 210
-                  largeur: 90
-                  unite_dimension: "cm"
-                  quantite: 2
+                  hauteur: 2.1
+                  largeur: 0.9
+                  unite_dimension: "m"
+                  quantite_par_etage: 2
+                  nombre_etages: 5
+                  quantite_totale: 10
                   material: "bois"
-                  surface_unitaire: 18900
-                  unite_surface: "cm²"
+                  surface_unitaire: 1.89
+                  unite_surface: "m²"
                   perimetre_m: 6.0
                   taux_perte_applique: 5
-                  surface_totale: 39690
-                  temps_fabrication_heures: 12.34
+                  surface_totale: 19.845
+                  temps_fabrication_heures: 28.15
                   nb_ouvriers: 2
-                  type_porte: "double"
-                  accessoires: [{ type: "charnieres", quantite: 3 }, { type: "poignee_luxe", quantite: 2 }]
-                  epaisseur_panneau_mm: 40
-                  options_speciales: ["traitement_anti_rouille"]
-                  isolation: ["joint"]
+                  type_porte: "simple"
         '400':
           description: Erreur de validation
           content:
@@ -482,4 +535,5 @@ paths:
             application/json:
               example:
                 success: true
-                data: { status: "OK", version: "4.0.0" }
+                data: { status: "OK", version: "4.1.0" }
+                

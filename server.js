@@ -9,6 +9,7 @@ const path = require('path');
 const swaggerUi = require('swagger-ui-express');
 const YAML = require('yamljs');
 const postgres = require('postgres');
+const math = require('mathjs');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -25,40 +26,11 @@ app.use(cors());
 app.use(express.json());
 app.use(express.static('public'));
 
-// ========== Données statiques ==========
+// ========== Données statiques (gardées pour compatibilité) ==========
 const materiaux = JSON.parse(fs.readFileSync('./data/materiaux.json', 'utf8'));
 const coefficients = JSON.parse(fs.readFileSync('./data/coefficients.json', 'utf8'));
 
-// ========== Coefficients de base ==========
-const coefficientsMateriaux = {
-  bois: { temps_mult: 1.0, perte_defaut: 5 },
-  aluminium: { temps_mult: 1.2, perte_defaut: 6 },
-  pvc: { temps_mult: 0.9, perte_defaut: 5 },
-  fer: { temps_mult: 1.5, perte_defaut: 7 }
-};
-
-const coefficientsTypePorte = {
-  simple: 1.0,
-  double: 1.4,
-  coulissante: 1.6,
-  blindee: 2.0
-};
-
-const coefficientsTypeFenetre = {
-  fixe: 1.0,
-  oscillo_battant: 1.3,
-  coulissante: 1.5
-};
-
-const coefficientsVitrage = {
-  simple: 1.0,
-  double: 1.3,
-  securise: 1.5,
-  triple: 1.8,
-  feuillette: 1.6
-};
-
-// ========== Accessoires détaillés ==========
+// ========== Coefficients qui restent statiques (accessoires, options, isolation) ==========
 const coefficientsAccessoiresDetail = {
   charnieres: 0.3,
   poignee_simple: 0.2,
@@ -127,32 +99,72 @@ function calculerPerimetre(forme, hauteur, largeur) {
   }
 }
 
+// ========== Fonctions dynamiques (base de données) ==========
+async function getCoefficient(categorySlug, nameEn, defaultValue = 1.0) {
+  try {
+    const result = await sql`
+      SELECT c.value 
+      FROM coefficients c
+      JOIN categories cat ON c.category_id = cat.category_id
+      WHERE cat.slug = ${categorySlug} AND c.name_en = ${nameEn}
+      LIMIT 1
+    `;
+    return result.length ? result[0].value : defaultValue;
+  } catch (err) {
+    console.error("Erreur getCoefficient:", err);
+    return defaultValue;
+  }
+}
+
+async function getFormulaByCategory(categorySlug) {
+  try {
+    const result = await sql`
+      SELECT f.*, u.symbol as output_unit_symbol
+      FROM formulas f
+      JOIN categories cat ON f.category_id = cat.category_id
+      LEFT JOIN units u ON f.output_unit_id = u.unit_id
+      WHERE cat.slug = ${categorySlug}
+      LIMIT 1
+    `;
+    return result[0] || null;
+  } catch (err) {
+    console.error("Erreur getFormulaByCategory:", err);
+    return null;
+  }
+}
+
+function evaluateExpression(expression, variables) {
+  try {
+    const compiled = math.compile(expression);
+    return compiled.evaluate(variables);
+  } catch (err) {
+    throw new Error(`Erreur dans l'expression: ${expression} - ${err.message}`);
+  }
+}
+
+// Fonction getWasteRate (statique pour l'instant)
 function getWasteRate(material, typeOuverture) {
-  const mat = coefficientsMateriaux[material];
-  if (mat) return mat.perte_defaut;
+  const mat = {
+    bois: 5, aluminium: 6, pvc: 5, fer: 7
+  }[material];
+  if (mat) return mat;
   return typeOuverture === 'porte' ? 5 : 7;
 }
 
-function calculerTempsFabricationAvance(params) {
+// Calcul du temps de fabrication (async)
+async function calculerTempsFabricationAvance(params) {
   const {
     surfaceUnitaireM2,
     quantite,
-    material,
+    coeffMateriau,
+    coeffType,
+    coeffVitrage,
     accessoriesDetail,
-    typePorte,
-    typeFenetre,
-    typeVitrage,
     epaisseurPanneau = 0,
     nb_ouvriers = 1,
     optionsSpecialesList = [],
     isolationList = []
   } = params;
-
-  const coeffMateriau = coefficientsMateriaux[material]?.temps_mult || 1.0;
-  let coeffType = 1.0;
-  if (typePorte) coeffType = coefficientsTypePorte[typePorte] || 1.0;
-  if (typeFenetre) coeffType = coefficientsTypeFenetre[typeFenetre] || 1.0;
-  const coeffVitrage = (typeVitrage && coefficientsVitrage[typeVitrage]) || 1.0;
 
   let tempsAccessoires = 0;
   if (accessoriesDetail && Array.isArray(accessoriesDetail)) {
@@ -191,7 +203,8 @@ function calculerTempsFabricationAvance(params) {
   return parseFloat(tempsTotal.toFixed(2));
 }
 
-function calculerQuantitesAvance(body) {
+// Fonction de calcul principal (async) avec support de nombre_etages
+async function calculerQuantitesAvance(body) {
   const {
     type, forme, hauteur, largeur, diametre, quantite,
     material, accessories,
@@ -199,8 +212,20 @@ function calculerQuantitesAvance(body) {
     nb_ouvriers = 1,
     unite_dimension = 'm', unite_surface = 'm²',
     options_speciales = [],
-    isolation = []
+    isolation = [],
+    nombre_etages = 1   // NOUVEAU : nombre d'étages
   } = body;
+
+  // Quantité totale = quantité par étage * nombre d'étages
+  const quantiteTotale = quantite * nombre_etages;
+
+  // Récupération des coefficients depuis la BD
+  const coeffMateriau = await getCoefficient(type, material, 1.0);
+  let coeffType = 1.0;
+  if (type === 'porte' && typePorte) coeffType = await getCoefficient(type, typePorte, 1.0);
+  if (type === 'fenetre' && typeFenetre) coeffType = await getCoefficient(type, typeFenetre, 1.0);
+  let coeffVitrage = 1.0;
+  if (type === 'fenetre' && typeVitrage) coeffVitrage = await getCoefficient(type, typeVitrage, 1.0);
 
   const hauteurM = convertirEnMetres(hauteur, unite_dimension);
   const largeurM = convertirEnMetres(largeur, unite_dimension);
@@ -208,19 +233,18 @@ function calculerQuantitesAvance(body) {
   const perimetreM = calculerPerimetre(forme, hauteurM, largeurM);
   const tauxPerteReel = getWasteRate(material, type);
   const surfaceAvecPerteM2 = surfaceUnitaireM2 * (1 + tauxPerteReel / 100);
-  const surfaceTotaleM2 = surfaceAvecPerteM2 * quantite;
+  const surfaceTotaleM2 = surfaceAvecPerteM2 * quantiteTotale;
 
   const surfaceUnitaire = convertirSurface(surfaceUnitaireM2, unite_surface);
   const surfaceTotale = convertirSurface(surfaceTotaleM2, unite_surface);
 
-  const tempsFabrication = calculerTempsFabricationAvance({
+  const tempsFabrication = await calculerTempsFabricationAvance({
     surfaceUnitaireM2,
-    quantite,
-    material,
+    quantite: quantiteTotale,
+    coeffMateriau,
+    coeffType,
+    coeffVitrage,
     accessoriesDetail: accessories,
-    typePorte: type === 'porte' ? typePorte : null,
-    typeFenetre: type === 'fenetre' ? typeFenetre : null,
-    typeVitrage: type === 'fenetre' ? typeVitrage : null,
     epaisseurPanneau,
     nb_ouvriers,
     optionsSpecialesList: options_speciales,
@@ -234,7 +258,9 @@ function calculerQuantitesAvance(body) {
     largeur: largeur,
     unite_dimension,
     diametre: diametre || null,
-    quantite,
+    quantite_par_etage: quantite,           // NOUVEAU
+    nombre_etages: nombre_etages,           // NOUVEAU
+    quantite_totale: quantiteTotale,        // NOUVEAU
     material: material || 'non spécifié',
     surface_unitaire: parseFloat(surfaceUnitaire.toFixed(2)),
     unite_surface,
@@ -246,7 +272,7 @@ function calculerQuantitesAvance(body) {
     details_temps: {
       temps_base: 2.0,
       temps_par_m2: parseFloat((surfaceUnitaireM2 * 1.2).toFixed(2)),
-      temps_accessoires: parseFloat((tempsFabrication * nb_ouvriers / quantite - 2.0 - surfaceUnitaireM2 * 1.2).toFixed(2))
+      temps_accessoires: parseFloat((tempsFabrication * nb_ouvriers / quantiteTotale - 2.0 - surfaceUnitaireM2 * 1.2).toFixed(2))
     }
   };
 
@@ -275,8 +301,6 @@ const VALID_ACCESSOIRES_TYPES = [
 const VALID_OPTIONS = ['traitement_anti_rouille', 'finition_decorative', 'isolation_acoustique', 'installation_incluse'];
 const VALID_ISOLATION = ['joint', 'silicone', 'mousse'];
 const MIN_DIMENSION = 0.01;
-const MAX_WASTE = 100;
-const MIN_WASTE = 0;
 const MAX_EPAISSEUR = 100;
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -394,7 +418,7 @@ app.post('/api/v1/auth/refresh', async (req, res) => {
   }
 });
 
-app.get('/api/v1/sante', (req, res) => res.json({ success: true, data: { status: 'OK', version: '4.0.0' } }));
+app.get('/api/v1/sante', (req, res) => res.json({ success: true, data: { status: 'OK', version: '4.1.0' } }));
 app.get('/api/v1/materiaux', (req, res) => {
   const page = parseInt(req.query.page) || 1, limit = parseInt(req.query.limit) || 5;
   const start = (page-1)*limit, end = start+limit;
@@ -417,7 +441,7 @@ const auth = (req, res, next) => {
   }
 };
 
-// ========== Routes protégées (nécessitent auth) ==========
+// ========== Routes protégées ==========
 app.post('/api/v1/auth/logout', auth, async (req, res) => {
   const { refreshToken } = req.body;
   if (refreshToken) {
@@ -464,6 +488,30 @@ app.post('/api/v1/projets/:projectId/inputs', auth, async (req, res) => {
   } catch(err) { res.status(500).json({ success: false, error: { message: err.message } }); }
 });
 
+// ========== Route : Récupérer formulaire dynamique ==========
+app.get('/api/v1/categories/:slug/form', auth, async (req, res) => {
+  const { slug } = req.params;
+  try {
+    const formula = await getFormulaByCategory(slug);
+    if (!formula) {
+      return res.status(404).json({ success: false, error: { message: 'Aucune formule trouvée pour cette catégorie' } });
+    }
+    const fields = await sql`
+      SELECT fd.field_id, fd.label_en, fd.label_ar, ft.name_en as type, u.symbol as unit, fd.required, fd.default_value, fd.sort_order
+      FROM field_definitions fd
+      JOIN field_types ft ON fd.field_type_id = ft.field_type_id
+      LEFT JOIN units u ON fd.unit_id = u.unit_id
+      WHERE fd.formula_id = ${formula.formula_id}
+      ORDER BY fd.sort_order
+    `;
+    res.json({ success: true, data: { formula, fields } });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ success: false, error: { message: err.message } });
+  }
+});
+
+// ========== Route de calcul (avec support de nombre_etages) ==========
 app.post('/api/v1/calculer', auth, async (req, res) => {
   const idempotencyKey = req.headers['idempotency-key'];
   if (Math.random() < 0.01) nettoyerCacheResultats();
@@ -480,28 +528,46 @@ app.post('/api/v1/calculer', auth, async (req, res) => {
   try {
     let items = Array.isArray(req.body) ? req.body : [req.body];
     const resultsArray = [];
-    for (let idx=0; idx<items.length; idx++) {
+    for (let idx = 0; idx < items.length; idx++) {
       const body = items[idx];
       const {
-        type, forme, hauteur, largeur, quantite=1, material, accessories,
+        type, forme, hauteur, largeur, quantite = 1, material, accessories,
         typePorte, typeFenetre, typeVitrage, epaisseurPanneau,
         unite_dimension = 'm', unite_surface = 'm²', nb_ouvriers = 1,
         options_speciales = [], isolation = [],
-        optimiser_decoupe = false, longueur_barre
+        optimiser_decoupe = false, longueur_barre,
+        nombre_etages = 1   // NOUVEAU
       } = body;
-      if (!type || !forme || hauteur===undefined || largeur===undefined) throw new Error(`Item ${idx}: type, forme, hauteur, largeur requis`);
-      if (!['porte','fenetre'].includes(type)) throw new Error(`Item ${idx}: type doit être porte ou fenetre`);
-      if (!VALID_MATERIALS.includes(material)) throw new Error(`Item ${idx}: material invalide`);
-      if (type==='porte' && typePorte && !VALID_PORTE_TYPES.includes(typePorte)) throw new Error(`Item ${idx}: typePorte invalide`);
-      if (type==='fenetre' && typeFenetre && !VALID_FENETRE_TYPES.includes(typeFenetre)) throw new Error(`Item ${idx}: typeFenetre invalide (fixe, oscillo_battant, coulissante)`);
-      if (type==='fenetre' && typeVitrage && !VALID_VITRAGE_TYPES.includes(typeVitrage)) throw new Error(`Item ${idx}: typeVitrage invalide`);
-      if (epaisseurPanneau!==undefined && (epaisseurPanneau<0 || epaisseurPanneau>MAX_EPAISSEUR)) throw new Error(`Item ${idx}: epaisseurPanneau entre 0 et ${MAX_EPAISSEUR} mm`);
-      if (!['m','cm','mm'].includes(unite_dimension)) throw new Error(`Item ${idx}: unite_dimension doit être m, cm ou mm`);
-      if (!['m²','cm²'].includes(unite_surface)) throw new Error(`Item ${idx}: unite_surface doit être m² ou cm²`);
-      if (accessories && !Array.isArray(accessories)) throw new Error(`Item ${idx}: accessories doit être un tableau`);
-      if (accessories && accessories.some(a => !VALID_ACCESSOIRES_TYPES.includes(a.type))) throw new Error(`Item ${idx}: type d'accessoire invalide`);
-      if (options_speciales && !options_speciales.every(o => VALID_OPTIONS.includes(o))) throw new Error(`Item ${idx}: option spéciale invalide`);
-      if (isolation && !isolation.every(i => VALID_ISOLATION.includes(i))) throw new Error(`Item ${idx}: isolation invalide`);
+
+      // Validations
+      if (!type || !forme || hauteur === undefined || largeur === undefined)
+        throw new Error(`Item ${idx}: type, forme, hauteur, largeur requis`);
+      if (!['porte', 'fenetre'].includes(type))
+        throw new Error(`Item ${idx}: type doit être porte ou fenetre`);
+      if (!VALID_MATERIALS.includes(material))
+        throw new Error(`Item ${idx}: material invalide`);
+      if (type === 'porte' && typePorte && !VALID_PORTE_TYPES.includes(typePorte))
+        throw new Error(`Item ${idx}: typePorte invalide`);
+      if (type === 'fenetre' && typeFenetre && !VALID_FENETRE_TYPES.includes(typeFenetre))
+        throw new Error(`Item ${idx}: typeFenetre invalide`);
+      if (type === 'fenetre' && typeVitrage && !VALID_VITRAGE_TYPES.includes(typeVitrage))
+        throw new Error(`Item ${idx}: typeVitrage invalide`);
+      if (epaisseurPanneau !== undefined && (epaisseurPanneau < 0 || epaisseurPanneau > MAX_EPAISSEUR))
+        throw new Error(`Item ${idx}: epaisseurPanneau entre 0 et ${MAX_EPAISSEUR} mm`);
+      if (!['m', 'cm', 'mm'].includes(unite_dimension))
+        throw new Error(`Item ${idx}: unite_dimension doit être m, cm ou mm`);
+      if (!['m²', 'cm²'].includes(unite_surface))
+        throw new Error(`Item ${idx}: unite_surface doit être m² ou cm²`);
+      if (accessories && !Array.isArray(accessories))
+        throw new Error(`Item ${idx}: accessories doit être un tableau`);
+      if (accessories && accessories.some(a => !VALID_ACCESSOIRES_TYPES.includes(a.type)))
+        throw new Error(`Item ${idx}: type d'accessoire invalide`);
+      if (options_speciales && !options_speciales.every(o => VALID_OPTIONS.includes(o)))
+        throw new Error(`Item ${idx}: option spéciale invalide`);
+      if (isolation && !isolation.every(i => VALID_ISOLATION.includes(i)))
+        throw new Error(`Item ${idx}: isolation invalide`);
+      if (nombre_etages < 1 || nombre_etages > 100)
+        throw new Error(`Item ${idx}: nombre_etages doit être entre 1 et 100`);
 
       const hauteurM = convertirEnMetres(hauteur, unite_dimension);
       const largeurM = convertirEnMetres(largeur, unite_dimension);
@@ -510,12 +576,13 @@ app.post('/api/v1/calculer', auth, async (req, res) => {
       const params = {
         type, forme, hauteur, largeur, quantite, material, accessories,
         typePorte, typeFenetre, typeVitrage, epaisseurPanneau,
-        nb_ouvriers, unite_dimension, unite_surface, options_speciales, isolation
+        nb_ouvriers, unite_dimension, unite_surface, options_speciales, isolation,
+        nombre_etages   // transmis
       };
-      let resultat = calculerQuantitesAvance(params);
+      let resultat = await calculerQuantitesAvance(params);
 
       if (optimiser_decoupe && longueur_barre && type === 'porte') {
-        const pieces = [{ longueur: resultat.perimetre_m, quantite }];
+        const pieces = [{ longueur: resultat.perimetre_m, quantite: resultat.quantite_totale }];
         resultat.optimisation_decoupe = optimiserDecoupe(longueur_barre, pieces);
       }
       resultsArray.push(resultat);
@@ -538,10 +605,10 @@ app.post('/api/v1/calculer', auth, async (req, res) => {
 });
 
 // ========== Optimisation découpe ==========
-function optimiserDecoupe(barreLength, pieces, epaisseur=0) {
+function optimiserDecoupe(barreLength, pieces, epaisseur = 0) {
   const liste = [];
-  pieces.forEach(p => { for (let i=0; i<p.quantite; i++) liste.push(p.longueur); });
-  liste.sort((a,b)=>b-a);
+  pieces.forEach(p => { for (let i = 0; i < p.quantite; i++) liste.push(p.longueur); });
+  liste.sort((a, b) => b - a);
   const barres = [];
   for (const piece of liste) {
     let placed = false;
@@ -555,25 +622,30 @@ function optimiserDecoupe(barreLength, pieces, epaisseur=0) {
     }
     if (!placed) barres.push({ restant: barreLength - piece, pieces: [piece] });
   }
-  const totalDemande = liste.reduce((a,b)=>a+b,0);
+  const totalDemande = liste.reduce((a, b) => a + b, 0);
   const totalBarresLength = barres.length * barreLength;
   const perteTotale = totalBarresLength - totalDemande;
   return {
     barres_necessaires: barres.length,
     longueur_barre: barreLength,
-    epaisseur, total_demande_m: parseFloat(totalDemande.toFixed(2)),
+    epaisseur,
+    total_demande_m: parseFloat(totalDemande.toFixed(2)),
     total_materiel_m: parseFloat(totalBarresLength.toFixed(2)),
     perte_totale_m: parseFloat(perteTotale.toFixed(2)),
-    taux_perte_optimal: parseFloat((perteTotale/totalBarresLength*100).toFixed(2)),
-    details: barres.map((b,i)=>({ barre_no: i+1, pieces: b.pieces, reste: parseFloat(b.restant.toFixed(2)) }))
+    taux_perte_optimal: parseFloat((perteTotale / totalBarresLength * 100).toFixed(2)),
+    details: barres.map((b, i) => ({ barre_no: i + 1, pieces: b.pieces, reste: parseFloat(b.restant.toFixed(2)) }))
   };
 }
+
 app.post('/api/v1/optimiser-decoupe', (req, res) => {
   try {
     const { longueur_barre, pieces, epaisseur } = req.body;
-    if (!longueur_barre || !pieces || !Array.isArray(pieces)) return res.status(400).json({ success: false, error: { message: "longueur_barre et pieces requis" } });
-    res.json({ success: true, trace_id: uuidv4(), timestamp: new Date().toISOString(), data: optimiserDecoupe(longueur_barre, pieces, epaisseur||0) });
-  } catch(err) { res.status(500).json({ success: false, error: { message: err.message } }); }
+    if (!longueur_barre || !pieces || !Array.isArray(pieces))
+      return res.status(400).json({ success: false, error: { message: "longueur_barre et pieces requis" } });
+    res.json({ success: true, trace_id: uuidv4(), timestamp: new Date().toISOString(), data: optimiserDecoupe(longueur_barre, pieces, epaisseur || 0) });
+  } catch (err) {
+    res.status(500).json({ success: false, error: { message: err.message } });
+  }
 });
 
 // ========== Swagger & Frontend ==========
