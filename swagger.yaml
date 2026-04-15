@@ -259,6 +259,47 @@ paths:
           description: Non autorisé
         '404':
           description: Catégorie non trouvée
+  /formules:
+    get:
+      security: [{ bearerAuth: [] }]
+      summary: Liste toutes les formules de calcul (dynamiques)
+      responses:
+        '200':
+          description: Succès
+          content:
+            application/json:
+              example:
+                success: true
+                data:
+                  - formula_id: "uuid"
+                    category_id: "uuid"
+                    output_label_en: "Surface area"
+                    output_label_ar: "المساحة"
+                    expression: "hauteur * largeur"
+                    output_unit_symbol: "m²"
+                    category_slug: "porte"
+  /fields:
+    get:
+      security: [{ bearerAuth: [] }]
+      summary: Liste tous les champs dynamiques (field definitions)
+      responses:
+        '200':
+          description: Succès
+          content:
+            application/json:
+              example:
+                success: true
+                data:
+                  - field_id: "uuid"
+                    formula_id: "uuid"
+                    label_en: "Height"
+                    label_ar: "الارتفاع"
+                    field_type_name: "Number"
+                    unit_symbol: "m"
+                    required: true
+                    default_value: "2.0"
+                    sort_order: 1
+                    formula_expression: "hauteur * largeur"
   /calculer:
     post:
       security: [{ bearerAuth: [] }]
@@ -432,6 +473,7 @@ paths:
                   temps_fabrication_heures: 28.15
                   nb_ouvriers: 2
                   type_porte: "simple"
+                  formule_utilisee: "hauteur * largeur"
         '400':
           description: Erreur de validation
           content:
@@ -536,4 +578,3 @@ paths:
               example:
                 success: true
                 data: { status: "OK", version: "4.1.0" }
-                
